@@ -69,6 +69,9 @@
   var COMBO_DIPS = 2;
   var COMBO_PRICE = 6.00;
   var MAX_EACH = 9;             // most of one drink or dip per order
+  var STORE_ADDRESS = "PizzaPal Brampton, 25 Main St N";   // shown for pickup orders (fictional)
+  var PICKUP_READY = "15-20 min";
+  var ORDER_TYPES = [{ id: "delivery", label: "Delivery" }, { id: "pickup", label: "Pickup" }];
   var TYPING_MS = 550;              // how long the "typing" dots show before each bot message
 
   // Page options
@@ -85,20 +88,22 @@
   //   S         : screens (steps) visited, repeats included. A question answered ahead of time
   //               (for example "large thin crust" in one message) still counts as visited.
   //   N         : different screens visited
-  //   R         : fewest screens needed to finish (9)
+  //   R         : fewest screens needed to finish: 10 for delivery, 8 for pickup (no address or apartment)
   // On top of that each run keeps an event log: when each step started, taps vs typing,
   // error types, back/help use and how long address lookups took.
   // ===========================================================================
-  var STORE_KEY = "pizzapal.results.v3";
+  var STORE_KEY = "pizzapal.results.v4";
   var CUSTOMER_KEY = "pizzapal.customer.v1";
-  var REQUIRED_STEPS = 9;   // size, crust, toppings, extras, name, street, apartment, summary, payment
+  var REQUIRED_DELIVERY = 10;   // type, size, crust, toppings, extras, name, street, apartment, summary, payment
+  var REQUIRED_PICKUP = 8;      // the same without street and apartment
+  function requiredSteps() { return state && state.orderType === "pickup" ? REQUIRED_PICKUP : REQUIRED_DELIVERY; }
   var TIME_CAP = 300;       // seconds
   var ERROR_CAP = 10;
   var EVENT_CAP = 600;
-  var COUNTED_STEPS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
-  var HISTORY_STEPS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];   // steps Back can return to
+  var COUNTED_STEPS = ["type", "size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
+  var HISTORY_STEPS = ["type", "size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];   // steps Back can return to
   var SUBSTEP_PARENT = { "pay-card": "pay" };
-  var STEP_COLUMNS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
+  var STEP_COLUMNS = ["type", "size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
 
   var session = null;
   var memStore = [];        // used only if the browser blocks localStorage
@@ -221,7 +226,7 @@
     list.forEach(function (r) { if (r.id > maxId) maxId = r.id; });
     list.push({
       id: maxId + 1,
-      version: 3,
+      version: 4,
       completed: completed ? 1 : 0,
       timeSec: completed ? Math.min(elapsed, TIME_CAP) : TIME_CAP,
       rawSec: elapsed,
@@ -229,7 +234,8 @@
       rawErrors: errorCount,
       S: session.visits.length,
       N: distinctCount(session.visits),
-      R: REQUIRED_STEPS,
+      R: requiredSteps(),
+      orderType: state && state.orderType ? state.orderType : "",
       naturalness: "",
       notes: "",
       when: new Date().toISOString(),
@@ -283,7 +289,7 @@
     var head = ["Participant", "Completed (1/0)", "Time (s)", "Errors", "S", "N", "R", "Lostness",
       "Naturalness (1-5)", "Notes", "Logged at",
       "Taps", "Typed", "Back uses", "Help uses", "Multi-answer messages", "Error types",
-      "Address lookup", "Avg lookup (ms)", "Drinks and dips (items)", "Combos", "Memory"];
+      "Address lookup", "Avg lookup (ms)", "Drinks and dips (items)", "Combos", "Order type", "Memory"];
     STEP_COLUMNS.forEach(function (s) { head.push("Seconds on " + s); });
     var rows = [head];
     list.forEach(function (r) {
@@ -291,7 +297,7 @@
       var row = [r.id, r.completed, r.timeSec, r.errors, r.S, r.N, r.R,
         L == null ? "" : L.toFixed(3), r.naturalness, r.notes, r.when,
         r.taps, r.typed, r.backs, r.helps, r.multi, errorKindsText(r.errorKinds),
-        r.addressSources, r.addressMs, r.extrasItems, r.combos, r.memory];
+        r.addressSources, r.addressMs, r.extrasItems, r.combos, r.orderType, r.memory];
       STEP_COLUMNS.forEach(function (s) { row.push(r.stepSec && r.stepSec[s] != null ? r.stepSec[s] : ""); });
       rows.push(row);
     });
@@ -567,6 +573,7 @@
   function freshState() {
     return {
       step: "greet",
+      orderType: "",
       size: null,
       crust: null,
       toppings: [],
@@ -781,9 +788,9 @@
     var pizza = orderTotal();
     var x = extrasInfo();
     var food = round2(pizza + x.subtotal - x.saving);
-    var fee = DELIVERY_FEE;
+    var fee = state.orderType === "pickup" ? 0 : DELIVERY_FEE;
     var hst = round2((food + fee) * HST_RATE);
-    var tip = round2(food * (state.tipPct || 0));
+    var tip = state.orderType === "pickup" ? 0 : round2(food * (state.tipPct || 0));
     return { pizza: pizza, extras: x.subtotal, saving: x.saving, food: food, fee: fee, hst: hst, tip: tip, total: round2(food + fee + hst + tip) };
   }
 
@@ -1110,28 +1117,48 @@
 
     var saved = MEMORY_ON ? loadCustomer() : null;
     if (saved) {
-      botSay("Welcome back, " + saved.name + "! 👋 Want your usual (" + describeUsual(saved) + ") delivered to " + saved.street + "?", function () {
+      botSay("Welcome back, " + saved.name + "! 👋 Want your usual (" + describeUsual(saved) + ")" + (saved.orderType === "pickup" ? " for pickup?" : " delivered to " + saved.street + "?"), function () {
         state.step = "welcome";
         updateBar();
         addQuickReplies([{ id: "reorder", label: "Yes, reorder" }, { id: "new", label: "Start a new order" }], function (opt) {
           if (opt.id === "reorder") {
             session.reorder = true;
             state.size = saved.size; state.crust = saved.crust; state.toppings = saved.toppings.slice();
+            state.orderType = saved.orderType === "pickup" ? "pickup" : "delivery";
             state.name = saved.name; state.street = saved.street; state.city = saved.city;
             state.postal = saved.postal; state.apt = saved.apt || "";
             state.province = saved.province || "ON"; state.country = saved.country || "CA";
             state.extras = saved.extras || {};
-            ["size", "crust", "toppings", "extras", "name", "street", "apt"].forEach(function (s) { countVisit(s, "memory"); });
+            var skipped = state.orderType === "pickup" ? ["type", "size", "crust", "toppings", "extras", "name"] : ["type", "size", "crust", "toppings", "extras", "name", "street", "apt"];
+            skipped.forEach(function (s) { countVisit(s, "memory"); });
             showOrderSummary();
           } else {
-            askSize("No problem! What size would you like today?");
+            askType("No problem! Is this order for delivery or pickup?");
           }
         });
       });
       return;
     }
 
-    askSize("Hi, I'm the PizzaPal Bot! 👋 Welcome. Let's build your perfect pizza. What size would you like today?");
+    askType("Hi, I'm the PizzaPal Bot! 👋 Welcome. Let's build your perfect pizza. Is this order for delivery or pickup?");
+  }
+
+  function askType(text) {
+    botSay(text, function () {
+      enter("type");
+      addQuickReplies(ORDER_TYPES, function (opt) {
+        state.orderType = opt.id;
+        askSize((opt.id === "pickup" ? "Pickup it is! " : "Delivery it is! ") + "What size pizza would you like?");
+      });
+    });
+  }
+
+  // Delivery or pickup, in the words used in the chat.
+  function typeWord() { return state.orderType === "pickup" ? "pickup" : "delivery"; }
+
+  // After the name: delivery asks for the address, pickup goes straight to the summary.
+  function afterName() {
+    if (state.orderType === "pickup") showOrderSummary(); else goToStreet();
   }
 
   function dropExtraCheeseIfLarge(announce) {
@@ -1310,10 +1337,10 @@
   function goToAddressName() {
     if (state.name) {   // already given in an earlier message, or kept when the pizza was reset
       countVisit("name", "multi");
-      goToStreet();
+      afterName();
       return;
     }
-    botSay("Got it! Pepperoni jokes aside, let's get this delivered — what name should I put on the order?", function () {
+    botSay("Got it! Pepperoni jokes aside, let's get this " + (state.orderType === "pickup" ? "ready" : "delivered") + " — what name should I put on the order?", function () {
       enter("name");
     });
   }
@@ -1367,8 +1394,11 @@
     function dash(v) { return v ? escapeHtml(v) : "&mdash;"; }
 
     var html = "<h2>" + escapeHtml(title) + "</h2><dl>" +
+      "<dt>Order type</dt><dd>" + dash(state.orderType ? labelFor(ORDER_TYPES, state.orderType) : "") + "</dd>" +
       "<dt>Name</dt><dd>" + dash(state.name) + "</dd>" +
-      "<dt>Address</dt><dd>" + dash(addr) + "</dd>" +
+      (state.orderType === "pickup"
+        ? "<dt>Pickup at</dt><dd>" + escapeHtml(STORE_ADDRESS) + "</dd>"
+        : "<dt>Address</dt><dd>" + dash(addr) + "</dd>") +
       "<dt>Size</dt><dd>" + dash(sizeLabel) + "</dd>" +
       "<dt>Crust</dt><dd>" + dash(crustLabel) + "</dd>" +
       "<dt>Toppings</dt><dd>" + dash(toppingsLabel) + "</dd>";
@@ -1380,8 +1410,8 @@
       html += "<dt>Pizza</dt><dd>" + fmtMoney(t.pizza) + "</dd>";
       if (t.extras) html += "<dt>Drinks &amp; dips cost</dt><dd>" + fmtMoney(t.extras) + "</dd>";
       if (t.saving) html += "<dt>Combo savings</dt><dd>&minus;" + fmtMoney(t.saving) + "</dd>";
-      html += "<dt>Delivery fee</dt><dd>" + fmtMoney(t.fee) + "</dd>" +
-        "<dt>HST (" + Math.round(HST_RATE * 100) + "%)</dt><dd>" + fmtMoney(t.hst) + "</dd>";
+      if (state.orderType !== "pickup") html += "<dt>Delivery fee</dt><dd>" + fmtMoney(t.fee) + "</dd>";
+      html += "<dt>HST (" + Math.round(HST_RATE * 100) + "%)</dt><dd>" + fmtMoney(t.hst) + "</dd>";
       if (t.tip) html += "<dt>Tip</dt><dd>" + fmtMoney(t.tip) + "</dd>";
       html += "</dl><div class=\"total\">Total " + fmtMoney(t.total) + "</div>";
     } else {
@@ -1423,7 +1453,8 @@
           { id: "crust", label: "Crust" },
           { id: "toppings", label: "Toppings" },
           { id: "extras", label: "Drinks & dips" },
-          { id: "address", label: "Address" }
+          { id: "type", label: "Delivery or pickup" },
+          state.orderType === "pickup" ? { id: "address", label: "Name" } : { id: "address", label: "Address" }
         ],
         function (opt) {
           if (opt.id === "size") {
@@ -1454,8 +1485,16 @@
               enter("extras");
               renderExtrasPanel(showOrderSummary);
             });
+          } else if (opt.id === "type") {
+            botSay("Sure! Delivery or pickup?", function () {
+              enter("type");
+              addQuickReplies(ORDER_TYPES, function (o) {
+                state.orderType = o.id;
+                if (o.id === "delivery" && !state.street) goToStreet(); else showOrderSummary();
+              });
+            });
           } else {
-            botSay("Sure, let's redo the address. What name should I put on the order?", function () {
+            botSay(state.orderType === "pickup" ? "Sure! What name should I put on the order?" : "Sure, let's redo the address. What name should I put on the order?", function () {
               enter("name");
             });
           }
@@ -1529,17 +1568,18 @@
   }
 
   function askPaymentMethod(text) {
+    var pickup = state.orderType === "pickup";
     botSay(text, function () {
       enter("pay");
-      renderTipPanel();
+      if (!pickup) renderTipPanel();   // the tip is for the driver, so only delivery has one
       addQuickReplies(
-        [{ id: "card", label: "Pay by card" }, { id: "cash", label: "Pay on delivery" }],
+        [{ id: "card", label: "Pay now by card" }, { id: "later", label: pickup ? "Pay at pickup" : "Pay on delivery" }],
         function (opt) {
           if (opt.id === "card") {
             botSay("Enter your card details below. This is a test checkout, so any card number will work.", showCardForm);
           } else {
-            botSay("No problem, you'll pay when your pizza arrives.", function () {
-              placeOrder("Pay on delivery");
+            botSay(pickup ? "No problem, you'll pay at the counter when you pick it up." : "No problem, you'll pay when your pizza arrives.", function () {
+              placeOrder(pickup ? "Pay at pickup" : "Pay on delivery");
             });
           }
         }
@@ -1548,7 +1588,9 @@
   }
 
   function goToPayment() {
-    askPaymentMethod("Almost done! Add a tip if you like, then choose how to pay.");
+    askPaymentMethod(state.orderType === "pickup"
+      ? "Almost done! Would you like to pay now, or when you pick it up?"
+      : "Almost done! Add a tip if you like, then choose how to pay: now by card, or on delivery.");
   }
 
   function showCardForm() {
@@ -1620,7 +1662,7 @@
       panel.remove();
       addUserMessage("Card ending " + last4, "tap");
       botSay("Processing your payment…", function () {
-        placeOrder("Card ending " + last4);
+        placeOrder("Paid by card ending " + last4);
       });
     });
     changeBtn.addEventListener("click", function () {
@@ -1638,19 +1680,20 @@
     finishSession(true);
     var t = totals();
     var orderId = "PZA-" + Math.floor(10000 + Math.random() * 89999);
-    var eta = (18 + Math.floor(Math.random() * 15)) + " min";
+    var pickup = state.orderType === "pickup";
+    var eta = pickup ? PICKUP_READY : (18 + Math.floor(Math.random() * 15)) + " min";
     saveCustomer();
     botSay(
       "Thank you! 🎉 Your order has been placed.\nOrder ID: " + orderId +
-      "\nEstimated time: " + eta +
+      "\n" + (pickup ? "Pickup at: " + STORE_ADDRESS + "\nReady in: " : "Estimated time: ") + eta +
       "\nPizza: " + fmtMoney(t.pizza) +
       (t.extras ? "\nDrinks & dips: " + fmtMoney(t.extras) : "") +
       (t.saving ? "\nCombo savings: -" + fmtMoney(t.saving) : "") +
-      "\nDelivery fee: " + fmtMoney(t.fee) +
+      (pickup ? "" : "\nDelivery fee: " + fmtMoney(t.fee)) +
       "\nHST (" + Math.round(HST_RATE * 100) + "%): " + fmtMoney(t.hst) +
       (t.tip ? "\nTip: " + fmtMoney(t.tip) : "") +
       "\nTotal: " + fmtMoney(t.total) +
-      "\nPayment: " + (payLabel || "Pay on delivery") +
+      "\nPayment: " + payLabel +
       "\n\nSee you soon, " + state.name + "!",
       function () {
         state.step = "done";
@@ -1669,7 +1712,7 @@
     try {
       var raw = window.localStorage.getItem(CUSTOMER_KEY);
       var c = raw ? JSON.parse(raw) : null;
-      return c && c.name && c.street && c.size && c.crust && Array.isArray(c.toppings) ? c : null;
+      return c && c.name && (c.street || c.orderType === "pickup") && c.size && c.crust && Array.isArray(c.toppings) ? c : null;
     } catch (e) {
       return null;
     }
@@ -1678,9 +1721,13 @@
   function saveCustomer() {
     if (!MEMORY_ON) return;
     try {
+      var old = loadCustomer() || {};
+      var keepAddress = !state.street;   // a pickup order keeps the address from the last delivery
       window.localStorage.setItem(CUSTOMER_KEY, JSON.stringify({
-        name: state.name, street: state.street, city: state.city, province: state.province, postal: state.postal,
-        country: state.country, apt: state.apt,
+        orderType: state.orderType, name: state.name,
+        street: keepAddress ? old.street || "" : state.street, city: keepAddress ? old.city || "" : state.city,
+        province: keepAddress ? old.province || "" : state.province, postal: keepAddress ? old.postal || "" : state.postal,
+        country: keepAddress ? old.country || "" : state.country, apt: keepAddress ? old.apt || "" : state.apt,
         size: state.size, crust: state.crust, toppings: state.toppings, extras: state.extras
       }));
     } catch (e) { /* storage blocked: memory simply won't work */ }
@@ -1748,6 +1795,14 @@
   }
 
   // Handles a typed message at the size, crust or toppings step. Returns false if nothing was recognised.
+  // "pickup", "pick up", "takeout" or "delivery", "deliver". Returns "" if neither is said.
+  function parseType(text) {
+    var l = text.toLowerCase();
+    if (/pick[\s-]?up|take[\s-]?out|take[\s-]?away|collect/.test(l)) return "pickup";
+    if (/deliver/.test(l)) return "delivery";
+    return "";
+  }
+
   function handleOrderText(raw, text) {
     var p = parseOrder(text);
     var step = state.step;
@@ -1758,6 +1813,7 @@
 
     addUserMessage(raw, "typed");
     var parts = applyParsed(p);
+    if (step === "type") parts.unshift(labelFor(ORDER_TYPES, state.orderType));
 
     if (simple) {
       if (step === "size") goToCrust(); else goToToppings();
@@ -1770,7 +1826,8 @@
     if (!state.size) { askSize(intro + " Which size would you like?"); return true; }
     if (!state.crust) { askCrust(intro + " What kind of crust do you prefer?"); return true; }
 
-    if (step === "size") countVisit("crust", "multi");   // crust was answered ahead of its screen
+    if (step === "type") countVisit("size", "multi");                       // answered ahead of their screens
+    if (step === "type" || step === "size") countVisit("crust", "multi");
 
     if (step === "toppings") {
       var done = currentToppingsDone || goToExtras;
@@ -1790,6 +1847,7 @@
   // Back, help and "my order" (buttons under the chat, or typed)
   // ===========================================================================
   var HELP_TEXT = {
+    type: "Tap Delivery or Pickup. Pickup skips the address and you pay in store or now by card. You can also type, like “large pepperoni for pickup”.",
     size: "Tap Small, Medium or Large, or type it. You can also say several things at once, like “large pepperoni on thin crust”.",
     crust: "Tap a crust, or type it. Gluten-Free costs " + fmtMoney(1.5) + " more. You can also type toppings here, like “thin crust with ham and olives”.",
     toppings: "Tap the toppings you want, then press “Done adding toppings”. The first " + INCLUDED_TOPPINGS + " are included, extra ones cost a little more. You can also type them, like “pepperoni and mushrooms”.",
@@ -1798,7 +1856,7 @@
     street: "Start typing your address (house number and street), then choose it from the list. An address that isn't on the list is not accepted.",
     apt: "Type your apartment or unit number, or tap Skip if you don't have one.",
     confirm: "Check your order. Tap Confirm ✓ to go to payment, or Modify Order to change something.",
-    pay: "Choose a tip if you like (optional), then Pay by card or Pay on delivery.",
+    pay: "Pay now by card, or pay later: on delivery for delivery orders, at the counter for pickup. A tip is optional and only for delivery.",
     "pay-card": "This is a test checkout: any 16-digit number, any future expiry and any 3-digit code will work.",
     welcome: "Tap “Yes, reorder” to repeat your last order, or “Start a new order”.",
     done: "Your order has been placed. Tap “Start a new order” to begin another."
@@ -1815,7 +1873,8 @@
   }
 
   function reaskStep(step) {
-    if (step === "size") askSize("Sure, what size would you like?");
+    if (step === "type") askType("Sure, delivery or pickup?");
+    else if (step === "size") askSize("Sure, what size would you like?");
     else if (step === "crust") goToCrust();
     else if (step === "toppings") goToToppings();
     else if (step === "extras") goToExtras();
@@ -1939,6 +1998,19 @@
     }
 
     switch (state.step) {
+      case "type": {
+        var wanted = parseType(text);
+        if (!wanted) {
+          addUserMessage(raw, "typed");
+          addSystemError("Please choose Delivery or Pickup.");
+          break;
+        }
+        state.orderType = wanted;
+        if (handleOrderText(raw, text)) break;   // "large pepperoni for pickup" answers several questions at once
+        addUserMessage(raw, "typed");
+        askSize((wanted === "pickup" ? "Pickup it is! " : "Delivery it is! ") + "What size pizza would you like?");
+        break;
+      }
       case "size":
       case "crust":
       case "toppings": {
@@ -1955,7 +2027,7 @@
       }
       case "pay": {
         addUserMessage(raw, "typed", true);
-        addSystemError("Please tap Pay by card or Pay on delivery.");
+        addSystemError("Please tap one of the payment buttons above.");
         break;
       }
       case "pay-card": {
@@ -1966,7 +2038,7 @@
       case "name": {
         addUserMessage(raw, "typed");
         state.name = text;
-        goToStreet();
+        afterName();
         break;
       }
       case "extras": {

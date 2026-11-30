@@ -22,7 +22,7 @@ The prototype is built to be tested with real users. It is not a real ordering s
 
 ## What it does
 
-- **Guided order flow:** size, crust, toppings, name, delivery address, then an order summary to confirm or modify, then payment.
+- **Guided order flow:** delivery or pickup, size, crust, toppings, drinks and dips, name, delivery address (delivery only), then an order summary to confirm or modify, then payment.
 - **Quick-reply buttons or typing:** size and crust can be tapped or typed ("large", "thin and crispy"). Anything the bot can't understand gets a clear error and the question is asked again.
 - **Live address lookup:** at the address question the message box becomes a search box. As the customer types, a dropdown lists matching street addresses from Geoapify (worldwide by default, or limited to the countries in `js/config.js`). Only an address chosen from the list, or typed exactly as listed, is accepted. Anything else shows "Not a valid address" under the box and nothing is sent to the chat. Works with the keyboard (arrow keys, Enter, Escape) and screen readers. Without a key, or if the service is slow or down, the bot silently uses the built-in list of 50 fictional Brampton addresses.
 - **Drinks, dips and a combo:** after toppings, one screen offers 6 drinks ($2.49 each) and 6 dips ($0.99 each) with + and − buttons. Any 2 drinks + 2 dips is a $6.00 combo, applied automatically. They can be skipped with one tap, and changed later with Modify Order.
@@ -30,7 +30,8 @@ The prototype is built to be tested with real users. It is not a real ordering s
 - **Back, Help and My order:** buttons under the chat (or type `back`, `help`, `my order`, `start over`) let the customer undo the last answer, get tips for the current question, or see the order so far.
 - **Realistic totals:** pizza, drinks and dips, a $2.99 delivery fee, 13% Ontario HST on all of it, and an optional driver tip (No tip, 10%, 15%, 20% of the food) on the payment screen.
 - **Topping pricing:** the first 3 toppings are included. Each extra topping costs more, and premium toppings (marked ★) cost double. The extra charge updates live and appears in the summary.
-- **Mock payment:** after confirming the summary the customer chooses *Pay by card* or *Pay on delivery*. The card form accepts any 16-digit number, any future MM/YY expiry and any 3-digit code. Nothing is charged, sent or stored.
+- **Delivery or pickup:** the first question. Pickup skips the address and apartment, has no delivery fee or tip, and shows the store address and a ready time. Both types offer *Pay now by card* or pay later (*Pay on delivery* for delivery, *Pay at pickup* for pickup). The type can be changed from Modify Order.
+- **Mock payment:** after confirming the summary the customer chooses to pay now by card or pay later. The card form accepts any 16-digit number, any future MM/YY expiry and any 3-digit code. Nothing is charged, sent or stored.
 - **Order memory (optional):** with `?memory` on the address the bot remembers the last customer in that browser and offers "Welcome back, reorder?". Off by default because test browsers are shared.
 - **Modify before confirming:** change the size, crust, toppings or address without starting over.
 - **Built-in usability logging:** every run is recorded automatically (completion, time, errors, steps visited). Participants never see this. Add `?tester` to the address to open the tester tools: results table, spreadsheet copy, CSV and JSON downloads, the list of built-in addresses and a Restart button.
@@ -47,7 +48,7 @@ The prototype is built to be tested with real users. It is not a real ordering s
 | Each extra premium topping (★) | +$0.60 |
 | Drinks / dips | $2.49 each / $0.99 each |
 | Combo (any 2 drinks + 2 dips) | $6.00 (saves $0.96) |
-| Delivery fee | $2.99 |
+| Delivery fee | $2.99 (delivery only) |
 | HST | 13% of food + delivery fee (tip is not taxed) |
 
 - 17 toppings to choose from. Premium: Extra Cheese, Feta, Mushroom, Bacon, Chicken, Artichokes.
@@ -94,7 +95,7 @@ js/app.js         Chat flow, topping pricing, order summary, error handling, usa
 
 ## Running a usability test
 
-Participants open the normal address. The tester opens the same site in another tab of the **same browser** with `?tester` on the end, for example `https://mankomalg.github.io/pizzaBot/?tester`.
+Participants open the normal address. Give every participant the same order type in the task (delivery or pickup), because R depends on it. The tester opens the same site in another tab of the **same browser** with `?tester` on the end, for example `https://mankomalg.github.io/pizzaBot/?tester`.
 
 1. Give the participant the plain address (no `?tester`) and the task, for example: *order a large pizza with three toppings for delivery to 25 Main St N.*
 2. They complete the order. The bot saves one row when the order is placed. If they cancel, restart or leave the page before that, the row is saved as not completed.
@@ -111,7 +112,7 @@ Participants open the normal address. The tester opens the same site in another 
 | Errors | Red error messages shown, capped at 10 |
 | S | Steps visited, repeats included (a question answered ahead in one message still counts) |
 | N | Different steps visited |
-| R | Fewest steps needed to finish (9: size, crust, toppings, drinks & dips, name, address, apartment, summary, payment) |
+| R | Fewest steps needed to finish (10 for delivery: type, size, crust, toppings, drinks & dips, name, address, apartment, summary, payment. 8 for pickup, which has no address or apartment) |
 | Lost | Lostness = √((N/S − 1)² + (R/N − 1)²). 0 is best |
 
 **Good to know**
@@ -119,7 +120,7 @@ Participants open the normal address. The tester opens the same site in another 
 - Results are saved in the browser that ran the session, so run all participants in the same browser. Clearing site data deletes them. Download the CSV after each testing session as a backup.
 - Practice runs are logged too. Delete them with ✕ (tap twice) or **Clear results** before the real sessions.
 - Time starts at the first tap or message, not when the page loads, so reading the greeting is not counted.
-- This version (R = 9) saves to a new store. Do not mix its results with runs from earlier versions (R = 8 or 7). Clear practice runs before real sessions.
+- This version (R = 10 for delivery, 8 for pickup) saves to a new store. Do not mix its results with runs from earlier versions (R = 8 or 7). Clear practice runs before real sessions.
 - The tester tab also shows live counts for the current run (bot turns, errors, invalid addresses, S and N).
 
 ## Limitations
