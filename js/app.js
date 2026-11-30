@@ -5,7 +5,7 @@
  * Page options (add to the end of the address):
  *   ?tester   tester tools: results table, exports, valid-address list, Restart
  *   ?memory   remember the customer between orders ("Welcome back, reorder?"), off by default
- *   ?local    skip the live address service and use the built-in list of 50 addresses
+ *   ?local    skip the live address service and use the built-in list of 50 Brampton addresses
  *
  * Prices and fees are near the top. The Geoapify key goes in js/config.js.
  */
@@ -58,9 +58,17 @@
   var EXTRA_STANDARD = 0.30;    // each topping after the first 3
   var EXTRA_PREMIUM = 0.60;     // each premium topping after the first 3
   var DELIVERY_FEE = 2.99;      // flat fee
-  var HST_RATE = 0.13;          // Ontario HST, charged on the pizza and the delivery fee (not on the tip)
-  var TIP_OPTIONS = [0, 0.10, 0.15, 0.20];   // share of the pizza subtotal
-  var SHOW_ADDRESS_PICKER = true;   // show address suggestions under the address question
+  var HST_RATE = 0.13;          // Ontario HST, charged on the food and the delivery fee (not on the tip)
+  var TIP_OPTIONS = [0, 0.10, 0.15, 0.20];   // share of the food subtotal (pizza + drinks and dips)
+  // Drinks and dips. Any 2 drinks + 2 dips together cost COMBO_PRICE (applied automatically).
+  var DRINKS = ["Coke", "Diet Coke", "Sprite", "Ginger Ale", "Iced Tea", "Water"];
+  var DIPS = ["Garlic Dip", "Ranch Dip", "Marinara Dip", "BBQ Dip", "Hot Sauce Dip", "Cheese Dip"];
+  var DRINK_PRICE = 2.49;
+  var DIP_PRICE = 0.99;
+  var COMBO_DRINKS = 2;
+  var COMBO_DIPS = 2;
+  var COMBO_PRICE = 6.00;
+  var MAX_EACH = 9;             // most of one drink or dip per order
   var TYPING_MS = 550;              // how long the "typing" dots show before each bot message
 
   // Page options
@@ -77,20 +85,20 @@
   //   S         : screens (steps) visited, repeats included. A question answered ahead of time
   //               (for example "large thin crust" in one message) still counts as visited.
   //   N         : different screens visited
-  //   R         : fewest screens needed to finish (8)
+  //   R         : fewest screens needed to finish (9)
   // On top of that each run keeps an event log: when each step started, taps vs typing,
   // error types, back/help use and how long address lookups took.
   // ===========================================================================
-  var STORE_KEY = "pizzapal.results.v2";
+  var STORE_KEY = "pizzapal.results.v3";
   var CUSTOMER_KEY = "pizzapal.customer.v1";
-  var REQUIRED_STEPS = 8;   // size, crust, toppings, name, street, apartment, summary, payment
+  var REQUIRED_STEPS = 9;   // size, crust, toppings, extras, name, street, apartment, summary, payment
   var TIME_CAP = 300;       // seconds
   var ERROR_CAP = 10;
   var EVENT_CAP = 600;
-  var COUNTED_STEPS = ["size", "crust", "toppings", "name", "street", "street-confirm", "apt", "confirm", "pay"];
-  var HISTORY_STEPS = ["size", "crust", "toppings", "name", "street", "apt", "confirm", "pay"];   // steps Back can return to
-  var SUBSTEP_PARENT = { "street-confirm": "street", "pay-card": "pay" };
-  var STEP_COLUMNS = ["size", "crust", "toppings", "name", "street", "apt", "confirm", "pay"];
+  var COUNTED_STEPS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
+  var HISTORY_STEPS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];   // steps Back can return to
+  var SUBSTEP_PARENT = { "pay-card": "pay" };
+  var STEP_COLUMNS = ["size", "crust", "toppings", "extras", "name", "street", "apt", "confirm", "pay"];
 
   var session = null;
   var memStore = [];        // used only if the browser blocks localStorage
@@ -176,6 +184,7 @@
     if (HISTORY_STEPS.indexOf(step) > -1) pushHistory(step);
     countVisit(step, how);
     updateBar();
+    if (step === "street") AddrBox.on(); else AddrBox.off(true);
   }
 
   // Saves the run once. Runs nobody touched are ignored.
@@ -201,7 +210,7 @@
     var steps = ev.filter(function (e) { return e.type === "step"; });
     steps.forEach(function (e, i) {
       var end = i + 1 < steps.length ? steps[i + 1].ms : endMs;
-      var key = e.step === "street-confirm" ? "street" : e.step;
+      var key = e.step;
       raw[key] = (raw[key] || 0) + Math.max(0, end - e.ms) / 1000;
     });
     var stepSec = {};
@@ -212,7 +221,7 @@
     list.forEach(function (r) { if (r.id > maxId) maxId = r.id; });
     list.push({
       id: maxId + 1,
-      version: 2,
+      version: 3,
       completed: completed ? 1 : 0,
       timeSec: completed ? Math.min(elapsed, TIME_CAP) : TIME_CAP,
       rawSec: elapsed,
@@ -232,6 +241,8 @@
       errorKinds: errorKinds,
       addressSources: Object.keys(sources).join("+"),
       addressMs: addrMs.length ? Math.round(addrMs.reduce(function (a, b) { return a + b; }, 0) / addrMs.length) : "",
+      extrasItems: state ? extrasInfo().drinks + extrasInfo().dips : 0,
+      combos: state ? extrasInfo().sets : 0,
       memory: MEMORY_ON ? (session.reorder ? "reorder" : "on") : "off",
       stepSec: stepSec,
       events: ev
@@ -272,7 +283,7 @@
     var head = ["Participant", "Completed (1/0)", "Time (s)", "Errors", "S", "N", "R", "Lostness",
       "Naturalness (1-5)", "Notes", "Logged at",
       "Taps", "Typed", "Back uses", "Help uses", "Multi-answer messages", "Error types",
-      "Address lookup", "Avg lookup (ms)", "Memory"];
+      "Address lookup", "Avg lookup (ms)", "Drinks and dips (items)", "Combos", "Memory"];
     STEP_COLUMNS.forEach(function (s) { head.push("Seconds on " + s); });
     var rows = [head];
     list.forEach(function (r) {
@@ -280,7 +291,7 @@
       var row = [r.id, r.completed, r.timeSec, r.errors, r.S, r.N, r.R,
         L == null ? "" : L.toFixed(3), r.naturalness, r.notes, r.when,
         r.taps, r.typed, r.backs, r.helps, r.multi, errorKindsText(r.errorKinds),
-        r.addressSources, r.addressMs, r.memory];
+        r.addressSources, r.addressMs, r.extrasItems, r.combos, r.memory];
       STEP_COLUMNS.forEach(function (s) { row.push(r.stepSec && r.stepSec[s] != null ? r.stepSec[s] : ""); });
       rows.push(row);
     });
@@ -415,6 +426,8 @@
   // ===========================================================================
   var AddressService = (function () {
     var KEY = String(CFG.geoapifyKey || "").trim();
+    var COUNTRIES = String(CFG.countryCodes || "").replace(/\s+/g, "").toLowerCase();   // for example "ca,us". Empty = worldwide.
+    var cache = {};
     var downUntil = 0;
 
     function live() { return !!KEY && !FORCE_LOCAL && Date.now() > downUntil; }
@@ -423,30 +436,30 @@
       if (!KEY) return "built-in list (no Geoapify key set)";
       if (FORCE_LOCAL) return "built-in list (?local)";
       if (Date.now() <= downUntil) return "built-in list (live lookup failed, retrying soon)";
-      return "Geoapify (live)";
+      return "Geoapify (live, " + (COUNTRIES ? COUNTRIES.toUpperCase() : "worldwide") + ")";
     }
 
-    // Keeps only deliverable results: a house number, a street, in Brampton.
+    // Keeps only results that are a full street address (house number + street).
     function mapResult(f) {
-      var num = f.housenumber;
-      var street = f.street;
-      if (!num || !street) return null;
-      var city = String(f.city || f.town || f.village || "");
-      if (city.toLowerCase() !== "brampton") return null;
+      if (!f.housenumber || !f.street) return null;
       return {
-        street: num + " " + street,
-        city: "Brampton",
-        province: "ON",
+        street: f.housenumber + " " + f.street,
+        city: String(f.city || f.town || f.village || f.suburb || f.county || ""),
+        province: String(f.state_code || f.state || ""),
         postal: f.postcode || "",
+        country: String(f.country_code || "").toUpperCase(),
         confidence: f.rank ? f.rank.confidence : 0,
         matchType: f.rank ? f.rank.match_type : ""
       };
     }
 
     function fetchApi(text) {
+      var ck = text.toLowerCase();
+      if (cache[ck]) return Promise.resolve(cache[ck]);
       var url = "https://api.geoapify.com/v1/geocode/autocomplete?text=" + encodeURIComponent(text) +
-        "&filter=rect:-79.88,43.58,-79.60,43.86&bias=proximity:-79.7624,43.7315" +
-        "&lang=en&limit=6&format=json&apiKey=" + encodeURIComponent(KEY);
+        "&bias=proximity:-79.7624,43.7315&lang=en&limit=10&format=json" +
+        (COUNTRIES ? "&filter=countrycode:" + COUNTRIES : "") +
+        "&apiKey=" + encodeURIComponent(KEY);
       var request = fetch(url).then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
@@ -454,8 +467,11 @@
         var out = [], seen = {};
         (j.results || []).forEach(function (f) {
           var rec = mapResult(f);
-          if (rec && !seen[rec.street]) { seen[rec.street] = true; out.push(rec); }
+          var k = rec ? rec.street + "|" + rec.city + "|" + rec.postal : "";
+          if (rec && !seen[k]) { seen[k] = true; out.push(rec); }
         });
+        if (Object.keys(cache).length > 60) cache = {};
+        cache[ck] = out;
         return out;
       });
       var timeout = new Promise(function (resolve, reject) {
@@ -543,6 +559,7 @@
   var helpBtn = document.getElementById("helpBtn");
   var orderBtn = document.getElementById("orderBtn");
 
+  log.setAttribute("tabindex", "0");   // lets keyboard users scroll the conversation
   var state, turnCount = 0, errorCount = 0, invalidAddressCount = 0;
   var pendingFocus = false;          // true after a keyboard activation, so the next question gets focus
   var currentToppingsDone = null;    // what "Done adding toppings" does right now
@@ -554,10 +571,13 @@
       crust: null,
       toppings: [],
       name: "",
+      extras: {},
       street: "",
       apt: "",
       city: "",
+      province: "",
       postal: "",
+      country: "",
       tipPct: 0,
       badAddressAttempts: 0
     };
@@ -580,7 +600,7 @@
   }
 
   function clearTrailingInteractives() {
-    var stale = log.querySelectorAll(".quickReplies, .toppingPanel, .addressPanel, .tipPanel");
+    var stale = log.querySelectorAll(".quickReplies, .toppingPanel, .extrasPanel, .tipPanel");
     stale.forEach(function (el) { el.remove(); });
   }
 
@@ -650,21 +670,6 @@
       if (tok !== flowToken) return;
       cb();
     }, delay || TYPING_MS);
-  }
-
-  // Shows the typing dots while a promise settles (at least as long as a normal bot pause), then continues.
-  function thinking(makePromise, cb) {
-    var tok = flowToken;
-    var started = Date.now();
-    var row = createTypingRow();
-    makePromise().then(function (res) {
-      var wait = Math.max(0, TYPING_MS - (Date.now() - started));
-      setTimeout(function () {
-        row.remove();
-        if (tok !== flowToken) return;
-        cb(res);
-      }, wait);
-    });
   }
 
   function addBotMessage(text) {
@@ -748,13 +753,38 @@
     return round2((sizeObj ? sizeObj.price : 0) + (crustObj ? crustObj.surcharge : 0) + toppingTotal());
   }
 
-  // Everything the customer pays: pizza, delivery fee, HST on both, then the optional tip.
+  // Drinks and dips: how many, the combo discount and the cost before the discount.
+  function extrasInfo() {
+    var ex = state.extras || {};
+    var drinks = 0, dips = 0;
+    DRINKS.forEach(function (n) { drinks += ex[n] || 0; });
+    DIPS.forEach(function (n) { dips += ex[n] || 0; });
+    var sets = Math.min(Math.floor(drinks / COMBO_DRINKS), Math.floor(dips / COMBO_DIPS));
+    var perSet = COMBO_DRINKS * DRINK_PRICE + COMBO_DIPS * DIP_PRICE - COMBO_PRICE;
+    return {
+      drinks: drinks, dips: dips, sets: sets,
+      saving: round2(sets * perSet),
+      subtotal: round2(drinks * DRINK_PRICE + dips * DIP_PRICE)
+    };
+  }
+
+  function extrasText() {
+    var ex = state.extras || {};
+    var out = [];
+    DRINKS.concat(DIPS).forEach(function (n) { if (ex[n]) out.push(ex[n] + " × " + n); });
+    return out.join(", ");
+  }
+
+  // Everything the customer pays: pizza, drinks and dips (minus any combo saving), delivery fee,
+  // HST on all of that, then the optional tip (a share of the food, not taxed).
   function totals() {
-    var sub = orderTotal();
+    var pizza = orderTotal();
+    var x = extrasInfo();
+    var food = round2(pizza + x.subtotal - x.saving);
     var fee = DELIVERY_FEE;
-    var hst = round2((sub + fee) * HST_RATE);
-    var tip = round2(sub * (state.tipPct || 0));
-    return { sub: sub, fee: fee, hst: hst, tip: tip, total: round2(sub + fee + hst + tip) };
+    var hst = round2((food + fee) * HST_RATE);
+    var tip = round2(food * (state.tipPct || 0));
+    return { pizza: pizza, extras: x.subtotal, saving: x.saving, food: food, fee: fee, hst: hst, tip: tip, total: round2(food + fee + hst + tip) };
   }
 
   // --- Step: toppings (multi-select panel). Used for the first pass and for Modify > Toppings. ---
@@ -835,15 +865,18 @@
     maybeFocus(grid.querySelector(".chip:not([disabled])"));
   }
 
-  // kind says what went wrong, for the usability log:
-  //   input (didn't understand), invalid-address, address-near-miss, card, rule (a menu rule)
-  function addSystemError(text, kind) {
+  // Counts one error for the usability log. Returns extra help text after two errors in a row.
+  // kind says what went wrong: input (didn't understand), invalid-address, card, rule (a menu rule)
+  function registerError(kind) {
     errorCount++;
     consecutiveErrors++;
     logEvent("error", { kind: kind || "input", step: state ? state.step : "" });
     updateStats();
-    var shown = text;
-    if (consecutiveErrors === 2) shown += " Stuck? Tap Help for tips, or Back to return to the previous question.";
+    return consecutiveErrors === 2 ? " Stuck? Tap Help for tips, or Back to return to the previous question." : "";
+  }
+
+  function addSystemError(text, kind) {
+    var shown = text + registerError(kind);
     var row = document.createElement("div");
     row.className = "row bot";
     var av = document.createElement("div");
@@ -864,85 +897,200 @@
   }
 
   // ===========================================================================
-  // Address suggestions under the address question
+  // Address box: at the address question the message box becomes a search box with a dropdown.
+  // Only an address chosen from the list (or typed exactly as it is listed) is accepted.
   // ===========================================================================
-  var suggestSeq = 0;
-  var suggestTimer = null;
+  function placeLine(rec) {
+    var region = [rec.city, rec.province].filter(Boolean).join(", ");
+    var line = [region, rec.postal].filter(Boolean).join(" ");
+    if (rec.country && rec.country !== "CA") line += (line ? ", " : "") + rec.country;
+    return line;
+  }
 
-  function addressPanel() { return log.querySelector(".addressPanel"); }
+  var AddrBox = (function () {
+    var footer = form.parentNode;
+    var list = document.createElement("ul");
+    list.id = "addrListbox";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Address suggestions");
+    list.hidden = true;
+    form.appendChild(list);
 
-  function fillSuggestions(panel, items, emptyText) {
-    var grid = panel.querySelector(".addressGrid");
-    var status = panel.querySelector(".addressStatus");
-    grid.innerHTML = "";
-    items.forEach(function (rec) {
-      var chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = rec.street;
-      chip.addEventListener("click", function (e) {
-        pendingFocus = e.detail === 0;
-        suggestSeq++;
-        addUserMessage(rec.street, "tap");   // also removes this panel
-        acceptAddress(rec);
+    var errEl = document.createElement("div");
+    errEl.id = "addrError";
+    errEl.setAttribute("role", "alert");
+    var helpEl = document.createElement("div");
+    helpEl.id = "addrMsg";
+    helpEl.setAttribute("role", "status");
+    footer.insertBefore(errEl, form);
+    footer.insertBefore(helpEl, form);
+
+    var origPlaceholder = input.getAttribute("placeholder");
+    var origLabel = input.getAttribute("aria-label");
+    var items = [], active = -1, isOn = false, seq = 0, timer = null, checking = false;
+
+    function minChars() { return AddressService.live() ? 3 : 1; }
+
+    function render() {
+      list.innerHTML = "";
+      items.forEach(function (rec, i) {
+        var li = document.createElement("li");
+        li.id = "addrOpt" + i;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(i === active));
+        var main = document.createElement("span");
+        main.className = "addrMain";
+        main.textContent = rec.street;
+        var sub = document.createElement("span");
+        sub.className = "addrSub";
+        sub.textContent = placeLine(rec);
+        li.appendChild(main);
+        li.appendChild(sub);
+        li.addEventListener("mousedown", function (e) { e.preventDefault(); });   // keep focus in the box
+        li.addEventListener("click", function () { pick(rec, "tap"); });
+        list.appendChild(li);
       });
-      grid.appendChild(chip);
-    });
-    status.textContent = items.length
-      ? items.length + (items.length === 1 ? " suggestion" : " suggestions")
-      : (emptyText || "");
-  }
-
-  function showAddressPicker() {
-    if (!SHOW_ADDRESS_PICKER) return;
-    var panel = document.createElement("div");
-    panel.className = "addressPanel";
-    panel.setAttribute("role", "group");
-    panel.setAttribute("aria-label", "Address suggestions");
-
-    var title = document.createElement("div");
-    title.className = "counterLine";
-    panel.appendChild(title);
-
-    var grid = document.createElement("div");
-    grid.className = "addressGrid";
-    panel.appendChild(grid);
-
-    var status = document.createElement("div");
-    status.className = "counterLine addressStatus";
-    status.setAttribute("aria-live", "polite");
-    panel.appendChild(status);
-
-    log.appendChild(panel);
-    scrollToEnd();
-
-    if (AddressService.live()) {
-      title.textContent = "Start typing your address, then tap a suggestion.";
-      status.textContent = "";
-      if (input.value.trim().length >= 3) updateSuggestions(input.value);
-    } else {
-      title.textContent = "Test addresses: tap one, or type your own.";
-      AddressService.search("").then(function (r) { fillSuggestions(panel, r.items, ""); });
+      var open = isOn && items.length > 0;
+      list.hidden = !open;
+      input.setAttribute("aria-expanded", String(open));
+      input.removeAttribute("aria-activedescendant");
     }
-  }
 
-  function updateSuggestions(q) {
-    var panel = addressPanel();
-    if (!panel) return;
-    var seq = ++suggestSeq;
-    var live = AddressService.live();
-    if (live && q.trim().length < 3) {
-      fillSuggestions(panel, [], "");
-      return;
+    function setActive(i) {
+      active = i;
+      var opts = list.children;
+      for (var k = 0; k < opts.length; k++) opts[k].setAttribute("aria-selected", String(k === i));
+      if (i >= 0 && opts[i]) {
+        input.setAttribute("aria-activedescendant", opts[i].id);
+        if (opts[i].scrollIntoView) opts[i].scrollIntoView({ block: "nearest" });
+      } else {
+        input.removeAttribute("aria-activedescendant");
+      }
     }
-    AddressService.search(q).then(function (r) {
-      if (seq !== suggestSeq || !addressPanel()) return;
-      var wasLive = r.source === "geoapify";
-      fillSuggestions(panel, r.items, wasLive
-        ? "No matching Brampton address yet. Keep typing the house number and street."
-        : "No matching address in the list.");
+
+    function search(q) {
+      var t = q.trim();
+      var mine = ++seq;
+      if (t.length < minChars()) {
+        items = []; active = -1; render();
+        helpEl.textContent = "Start typing your address, then pick it from the list.";
+        return;
+      }
+      AddressService.search(t).then(function (r) {
+        if (mine !== seq || !isOn) return;
+        items = r.items.slice(0, 8);
+        active = -1;
+        render();
+        helpEl.textContent = items.length
+          ? items.length + (items.length === 1 ? " suggestion" : " suggestions") + ". Choose one from the list."
+          : "No matching address found. Keep typing the house number and street.";
+      });
+    }
+
+    function schedule(q) {
+      if (!isOn) return;
+      clearTimeout(timer);
+      errEl.textContent = "";
+      setActive(-1);   // the text changed, so an earlier highlight no longer applies
+      timer = setTimeout(function () { search(q); }, 250);
+    }
+
+    function on() {
+      if (isOn) return;
+      isOn = true;
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-haspopup", "listbox");
+      input.setAttribute("aria-controls", "addrListbox");
+      input.setAttribute("aria-expanded", "false");
+      input.setAttribute("aria-label", "Delivery address");
+      input.setAttribute("placeholder", "Start typing your address…");
+      helpEl.textContent = "Start typing your address, then pick it from the list.";
+      try { input.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      if (input.value.trim()) search(input.value);
+    }
+
+    function off(clearInput) {
+      if (!isOn) return;
+      isOn = false;
+      seq++;
+      clearTimeout(timer);
+      checking = false;
+      items = []; active = -1;
+      render();
+      ["role", "aria-autocomplete", "aria-haspopup", "aria-controls", "aria-expanded", "aria-activedescendant"].forEach(function (a) { input.removeAttribute(a); });
+      if (origLabel) input.setAttribute("aria-label", origLabel);
+      if (origPlaceholder) input.setAttribute("placeholder", origPlaceholder);
+      errEl.textContent = "";
+      helpEl.textContent = "";
+      if (clearInput) input.value = "";
+    }
+
+    function pick(rec, method) {
+      if (!isOn) return;
+      off(true);
+      addUserMessage(rec.street, method);
+      acceptAddress(rec);
+    }
+
+    // Enter or Send with nothing highlighted: the typed text must match a real address.
+    function submit(text) {
+      if (!isOn || checking) return;
+      checking = true;
+      clearTimeout(timer);
+      var mine = ++seq;
+      errEl.textContent = "";
+      helpEl.textContent = "Checking address…";
+      AddressService.resolve(text.trim()).then(function (res) {
+        checking = false;
+        if (mine !== seq || !isOn) return;
+        if (res.status === "ok") { pick(res.rec, "typed"); return; }
+        state.badAddressAttempts++;
+        invalidAddressCount++;
+        var hint = registerError("invalid-address");
+        var example = state.badAddressAttempts >= 2 && !AddressService.live() ? " For example: " + AddressBackend.sample().street + "." : "";
+        errEl.textContent = "Not a valid address. Pick one from the list below." + example + hint;
+        search(text);
+      });
+    }
+
+    // Returns true when the key was used by the address box.
+    function key(e) {
+      if (!isOn || e.isComposing) return false;
+      var open = !list.hidden;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!open) return false;
+        e.preventDefault();
+        var n = items.length;
+        setActive(e.key === "ArrowDown" ? (active + 1) % n : (active <= 0 ? n - 1 : active - 1));
+        return true;
+      }
+      if (e.key === "Escape" && open) {
+        e.preventDefault();
+        items = []; active = -1; render();
+        return true;
+      }
+      if (e.key === "Enter") {
+        if (isCommand(input.value)) return false;   // "back", "help", "cancel"... still work as commands
+        e.preventDefault();
+        if (open && active >= 0) pick(items[active], "tap");
+        else if (input.value.trim()) submit(input.value);
+        return true;
+      }
+      return false;
+    }
+
+    input.addEventListener("blur", function () {
+      setTimeout(function () {
+        if (isOn && document.activeElement !== input) { items = []; active = -1; render(); }
+      }, 150);
     });
-  }
+    input.addEventListener("focus", function () {
+      if (isOn && input.value.trim() && !items.length) search(input.value);
+    });
+
+    return { on: on, off: off, key: key, schedule: schedule, submit: submit, isOn: function () { return isOn; } };
+  })();
 
   // ===========================================================================
   // Conversation flow
@@ -971,7 +1119,9 @@
             state.size = saved.size; state.crust = saved.crust; state.toppings = saved.toppings.slice();
             state.name = saved.name; state.street = saved.street; state.city = saved.city;
             state.postal = saved.postal; state.apt = saved.apt || "";
-            ["size", "crust", "toppings", "name", "street", "apt"].forEach(function (s) { countVisit(s, "memory"); });
+            state.province = saved.province || "ON"; state.country = saved.country || "CA";
+            state.extras = saved.extras || {};
+            ["size", "crust", "toppings", "extras", "name", "street", "apt"].forEach(function (s) { countVisit(s, "memory"); });
             showOrderSummary();
           } else {
             askSize("No problem! What size would you like today?");
@@ -1019,8 +1169,142 @@
   function goToToppings() {
     botSay("Awesome choice, " + labelFor(CRUSTS, state.crust) + ". 🍕 Now for the fun part: toppings! Your first " + INCLUDED_TOPPINGS + " are included. Each extra topping after that is " + fmtMoney(EXTRA_STANDARD) + ", or " + fmtMoney(EXTRA_PREMIUM) + " for premium ones (marked ★). Tap what you'd like, then hit Done.", function () {
       enter("toppings");
-      renderToppingsPanel(goToAddressName);
+      renderToppingsPanel(goToExtras);
     });
+  }
+
+  function goToExtras() {
+    var combo = fmtMoney(COMBO_PRICE);
+    botSay("Want any drinks or dips with that? Any " + COMBO_DRINKS + " drinks + " + COMBO_DIPS + " dips is a " + combo + " combo, applied automatically. Or skip this step.", function () {
+      enter("extras");
+      renderExtrasPanel(goToAddressName);
+    });
+  }
+
+  // Drinks and dips panel: + and - for each item. Used for the first pass and for Modify.
+  var currentExtrasDone = null;
+
+  function renderExtrasPanel(onDone) {
+    currentExtrasDone = onDone;
+    var panel = document.createElement("div");
+    panel.className = "extrasPanel";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", "Drinks and dips");
+
+    var note = document.createElement("div");
+    note.className = "counterLine";
+    note.textContent = "Combo: any " + COMBO_DRINKS + " drinks + " + COMBO_DIPS + " dips for " + fmtMoney(COMBO_PRICE) +
+      " (save " + fmtMoney(round2(COMBO_DRINKS * DRINK_PRICE + COMBO_DIPS * DIP_PRICE - COMBO_PRICE)) + "). Applied automatically.";
+    panel.appendChild(note);
+
+    var refs = [];
+    function group(title, names, price) {
+      var g = document.createElement("div");
+      g.className = "extraGroup";
+      g.setAttribute("role", "group");
+      g.setAttribute("aria-label", title);
+      var h = document.createElement("div");
+      h.className = "groupTitle";
+      h.textContent = title + " · " + fmtMoney(price) + " each";
+      g.appendChild(h);
+      names.forEach(function (name) {
+        var row = document.createElement("div");
+        row.className = "extraRow";
+        var label = document.createElement("span");
+        label.className = "extraName";
+        label.textContent = name;
+        var ctl = document.createElement("div");
+        ctl.className = "qtyCtl";
+        var minus = document.createElement("button");
+        minus.type = "button";
+        minus.className = "qtyBtn";
+        minus.textContent = "−";
+        minus.setAttribute("aria-label", "Remove one " + name);
+        var qty = document.createElement("span");
+        qty.className = "qty";
+        var plus = document.createElement("button");
+        plus.type = "button";
+        plus.className = "qtyBtn";
+        plus.textContent = "+";
+        plus.setAttribute("aria-label", "Add one " + name);
+        minus.addEventListener("click", function () {
+          if ((state.extras[name] || 0) > 0) state.extras[name]--;
+          if (!state.extras[name]) delete state.extras[name];
+          refresh();
+        });
+        plus.addEventListener("click", function () {
+          state.extras[name] = Math.min(MAX_EACH, (state.extras[name] || 0) + 1);
+          refresh();
+        });
+        ctl.appendChild(minus); ctl.appendChild(qty); ctl.appendChild(plus);
+        row.appendChild(label); row.appendChild(ctl);
+        g.appendChild(row);
+        refs.push({ name: name, qty: qty, minus: minus, plus: plus });
+      });
+      panel.appendChild(g);
+    }
+    group("Drinks", DRINKS, DRINK_PRICE);
+    group("Dips", DIPS, DIP_PRICE);
+
+    var summary = document.createElement("div");
+    summary.className = "counterLine";
+    summary.setAttribute("aria-live", "polite");
+    panel.appendChild(summary);
+
+    var doneBtn = document.createElement("button");
+    doneBtn.type = "button";
+    doneBtn.className = "doneBtn";
+    panel.appendChild(doneBtn);
+
+    function refresh() {
+      refs.forEach(function (r) {
+        var n = state.extras[r.name] || 0;
+        r.qty.textContent = String(n);
+        r.minus.disabled = n === 0;
+        r.plus.disabled = n >= MAX_EACH;
+      });
+      var x = extrasInfo();
+      var count = x.drinks + x.dips;
+      summary.textContent = count
+        ? "Drinks and dips: " + fmtMoney(x.subtotal) + (x.sets ? " · Combo applied, you save " + fmtMoney(x.saving) : "")
+        : "Nothing added yet.";
+      doneBtn.textContent = count ? "Continue" : "No thanks, continue";
+    }
+
+    doneBtn.addEventListener("click", function (e) {
+      pendingFocus = e.detail === 0;
+      panel.remove();
+      addUserMessage(extrasText() || "No drinks or dips", "tap");
+      onDone();
+    });
+
+    refresh();
+    log.appendChild(panel);
+    scrollToEnd();
+    maybeFocus(panel.querySelector(".qtyBtn:not([disabled])"));
+  }
+
+  // Reads typed drinks and dips such as "2 cokes and a garlic dip". Returns what was added.
+  function parseExtras(text) {
+    var lower = text.toLowerCase();
+    var words = { one: "1", a: "1", an: "1", two: "2", three: "3", four: "4", five: "5", six: "6" };
+    lower = lower.replace(/\b(one|two|three|four|five|six)\b/g, function (w) { return words[w]; });
+    var cands = DRINKS.map(function (n) { return { name: n, word: n.toLowerCase() }; })
+      .concat(DIPS.map(function (n) { return { name: n, word: n.toLowerCase().replace(/ dip$/, "") }; }));
+    cands.sort(function (a, b) { return b.word.length - a.word.length; });
+    var added = [];
+    cands.forEach(function (c) {
+      var re = new RegExp("(?:(\\d+)\\s*(?:x|×)?\\s*)?(?:^|[^a-z])" + c.word + "s?(?:\\s+dips?)?(?![a-z])", "g");
+      var m;
+      while ((m = re.exec(lower)) !== null) {
+        var n = m[1] ? parseInt(m[1], 10) : 1;
+        state.extras[c.name] = Math.min(MAX_EACH, (state.extras[c.name] || 0) + n);
+        added.push(n + " × " + c.name);
+        lower = lower.slice(0, m.index) + " " + lower.slice(m.index + m[0].length);
+        re.lastIndex = 0;
+      }
+    });
+    return added;
   }
 
   function goToAddressName() {
@@ -1035,65 +1319,19 @@
   }
 
   function goToStreet() {
-    botSay("Thanks, " + state.name + "! What's your delivery street address? (House number and street name.)", function () {
+    botSay("Thanks, " + state.name + "! What's your delivery address? Start typing it, then choose it from the list.", function () {
       enter("street");
-      showAddressPicker();
-    });
-  }
-
-  // Checks the typed address. Valid: accept. Close: "did you mean". Otherwise say so and ask again.
-  function handleStreetInput(text) {
-    suggestSeq++;
-    thinking(function () { return AddressService.resolve(text); }, function (res) {
-      if (res.status === "ok") {
-        acceptAddress(res.rec);
-        return;
-      }
-
-      state.badAddressAttempts++;
-      invalidAddressCount++;
-
-      if (res.status === "near") {
-        var near = res.rec;
-        enter("street-confirm");
-        addSystemError("Sorry, I couldn't find that address.", "address-near-miss");
-        botSay("Did you mean " + near.street + ", " + near.city + "?", function () {
-          addQuickReplies(
-            [{ id: "yes", label: "Yes, that's it" }, { id: "no", label: "No, enter again" }],
-            function (opt) {
-              if (opt.id === "yes") {
-                acceptAddress(near);
-              } else {
-                askStreetAgain();
-              }
-            }
-          );
-        });
-        return;
-      }
-
-      addSystemError("Sorry, that's not a valid address in our Brampton delivery area.", "invalid-address");
-      askStreetAgain();
-    });
-  }
-
-  function askStreetAgain() {
-    var hint = "";
-    if (state.badAddressAttempts >= 2) {
-      hint = AddressService.live() ? " Start typing and pick one of the suggestions." : " For example: " + AddressBackend.sample().street + ".";
-    }
-    botSay("Please enter your street address again (house number and street name)." + hint, function () {
-      enter("street");
-      showAddressPicker();
     });
   }
 
   function acceptAddress(rec) {
     state.street = rec.street;
     state.city = rec.city;
-    state.postal = rec.postal;
+    state.province = rec.province || "";
+    state.postal = rec.postal || "";
+    state.country = rec.country || "";
     state.badAddressAttempts = 0;
-    botSay("Found it ✓ " + rec.street + ", " + rec.city + ", " + rec.province + (rec.postal ? " " + rec.postal : "") + ".", function () {
+    botSay("Found it ✓ " + rec.street + ", " + placeLine(rec) + ".", function () {
       goToApt();
     });
   }
@@ -1124,7 +1362,7 @@
     var sizeLabel = labelFor(SIZES, state.size);
     var crustLabel = labelFor(CRUSTS, state.crust);
     var toppingsLabel = state.toppings.length ? state.toppings.join(", ") : (state.crust ? "None" : "");
-    var addr = state.street ? state.street + (state.apt ? " Apt " + state.apt : "") + ", " + state.city + (state.postal ? ", " + state.postal : "") : "";
+    var addr = state.street ? state.street + (state.apt ? " Apt " + state.apt : "") + ", " + placeLine(state) : "";
     var extraCount = Math.max(0, state.toppings.length - INCLUDED_TOPPINGS);
     function dash(v) { return v ? escapeHtml(v) : "&mdash;"; }
 
@@ -1135,10 +1373,14 @@
       "<dt>Crust</dt><dd>" + dash(crustLabel) + "</dd>" +
       "<dt>Toppings</dt><dd>" + dash(toppingsLabel) + "</dd>";
     if (extraCount) html += "<dt>Extra toppings</dt><dd>" + extraCount + " extra, +" + fmtMoney(toppingTotal()) + "</dd>";
+    var xi = extrasInfo();
+    if (xi.drinks + xi.dips) html += "<dt>Drinks &amp; dips</dt><dd>" + escapeHtml(extrasText()) + "</dd>";
     if (state.size) {
       var t = totals();
-      html += "<dt>Pizza</dt><dd>" + fmtMoney(t.sub) + "</dd>" +
-        "<dt>Delivery fee</dt><dd>" + fmtMoney(t.fee) + "</dd>" +
+      html += "<dt>Pizza</dt><dd>" + fmtMoney(t.pizza) + "</dd>";
+      if (t.extras) html += "<dt>Drinks &amp; dips cost</dt><dd>" + fmtMoney(t.extras) + "</dd>";
+      if (t.saving) html += "<dt>Combo savings</dt><dd>&minus;" + fmtMoney(t.saving) + "</dd>";
+      html += "<dt>Delivery fee</dt><dd>" + fmtMoney(t.fee) + "</dd>" +
         "<dt>HST (" + Math.round(HST_RATE * 100) + "%)</dt><dd>" + fmtMoney(t.hst) + "</dd>";
       if (t.tip) html += "<dt>Tip</dt><dd>" + fmtMoney(t.tip) + "</dd>";
       html += "</dl><div class=\"total\">Total " + fmtMoney(t.total) + "</div>";
@@ -1180,6 +1422,7 @@
           { id: "size", label: "Size" },
           { id: "crust", label: "Crust" },
           { id: "toppings", label: "Toppings" },
+          { id: "extras", label: "Drinks & dips" },
           { id: "address", label: "Address" }
         ],
         function (opt) {
@@ -1205,6 +1448,11 @@
             botSay("Let's redo the toppings. The first " + INCLUDED_TOPPINGS + " are included; extras are " + fmtMoney(EXTRA_STANDARD) + " (" + fmtMoney(EXTRA_PREMIUM) + " for ★ premium).", function () {
               enter("toppings");
               renderToppingsPanel(showOrderSummary);
+            });
+          } else if (opt.id === "extras") {
+            botSay("Sure! Change your drinks and dips below.", function () {
+              enter("extras");
+              renderExtrasPanel(showOrderSummary);
             });
           } else {
             botSay("Sure, let's redo the address. What name should I put on the order?", function () {
@@ -1261,7 +1509,7 @@
         var selected = (state.tipPct || 0) === pct;
         chip.className = "chip" + (selected ? " selected" : "");
         chip.setAttribute("aria-pressed", String(selected));
-        chip.textContent = pct === 0 ? "No tip" : Math.round(pct * 100) + "% (" + fmtMoney(round2(orderTotal() * pct)) + ")";
+        chip.textContent = pct === 0 ? "No tip" : Math.round(pct * 100) + "% (" + fmtMoney(round2(totals().food * pct)) + ")";
         chip.addEventListener("click", function () {
           state.tipPct = pct;
           refresh();
@@ -1272,7 +1520,7 @@
       });
       var t = totals();
       totalLine.textContent = "Total " + fmtMoney(t.total) +
-        " (pizza " + fmtMoney(t.sub) + ", delivery " + fmtMoney(t.fee) + ", HST " + fmtMoney(t.hst) +
+        " (food " + fmtMoney(t.food) + ", delivery " + fmtMoney(t.fee) + ", HST " + fmtMoney(t.hst) +
         (t.tip ? ", tip " + fmtMoney(t.tip) : "") + ")";
     }
     refresh();
@@ -1395,7 +1643,9 @@
     botSay(
       "Thank you! 🎉 Your order has been placed.\nOrder ID: " + orderId +
       "\nEstimated time: " + eta +
-      "\nPizza: " + fmtMoney(t.sub) +
+      "\nPizza: " + fmtMoney(t.pizza) +
+      (t.extras ? "\nDrinks & dips: " + fmtMoney(t.extras) : "") +
+      (t.saving ? "\nCombo savings: -" + fmtMoney(t.saving) : "") +
       "\nDelivery fee: " + fmtMoney(t.fee) +
       "\nHST (" + Math.round(HST_RATE * 100) + "%): " + fmtMoney(t.hst) +
       (t.tip ? "\nTip: " + fmtMoney(t.tip) : "") +
@@ -1429,8 +1679,9 @@
     if (!MEMORY_ON) return;
     try {
       window.localStorage.setItem(CUSTOMER_KEY, JSON.stringify({
-        name: state.name, street: state.street, city: state.city, postal: state.postal, apt: state.apt,
-        size: state.size, crust: state.crust, toppings: state.toppings
+        name: state.name, street: state.street, city: state.city, province: state.province, postal: state.postal,
+        country: state.country, apt: state.apt,
+        size: state.size, crust: state.crust, toppings: state.toppings, extras: state.extras
       }));
     } catch (e) { /* storage blocked: memory simply won't work */ }
   }
@@ -1441,7 +1692,8 @@
 
   function describeUsual(c) {
     var tops = c.toppings.length ? c.toppings.join(", ") : "no extra toppings";
-    return labelFor(SIZES, c.size).toLowerCase() + ", " + labelFor(CRUSTS, c.crust).toLowerCase() + ", " + tops;
+    var ex = c.extras ? Object.keys(c.extras).map(function (k) { return c.extras[k] + " × " + k; }).join(", ") : "";
+    return labelFor(SIZES, c.size).toLowerCase() + ", " + labelFor(CRUSTS, c.crust).toLowerCase() + ", " + tops + (ex ? ", plus " + ex : "");
   }
 
   // ===========================================================================
@@ -1521,14 +1773,14 @@
     if (step === "size") countVisit("crust", "multi");   // crust was answered ahead of its screen
 
     if (step === "toppings") {
-      var done = currentToppingsDone || goToAddressName;
+      var done = currentToppingsDone || goToExtras;
       botSay(intro + " Adjust the toppings if you like, then tap Done.", function () {
         renderToppingsPanel(done);
       });
     } else {
       botSay(intro + " Adjust the toppings if you like, then tap Done.", function () {
         enter("toppings");
-        renderToppingsPanel(goToAddressName);
+        renderToppingsPanel(goToExtras);
       });
     }
     return true;
@@ -1542,8 +1794,8 @@
     crust: "Tap a crust, or type it. Gluten-Free costs " + fmtMoney(1.5) + " more. You can also type toppings here, like “thin crust with ham and olives”.",
     toppings: "Tap the toppings you want, then press “Done adding toppings”. The first " + INCLUDED_TOPPINGS + " are included, extra ones cost a little more. You can also type them, like “pepperoni and mushrooms”.",
     name: "Type the name for the order.",
-    street: "Start typing your street address (house number and street) and tap a suggestion. We deliver within Brampton only.",
-    "street-confirm": "Tap “Yes, that's it” if the address is right, or “No, enter again” to type it again.",
+    extras: "Use + and − to add drinks and dips, then tap Continue. Any " + COMBO_DRINKS + " drinks + " + COMBO_DIPS + " dips is a " + fmtMoney(COMBO_PRICE) + " combo, applied automatically. Tap “No thanks, continue” to skip. You can also type, like “2 cokes and a garlic dip”.",
+    street: "Start typing your address (house number and street), then choose it from the list. An address that isn't on the list is not accepted.",
     apt: "Type your apartment or unit number, or tap Skip if you don't have one.",
     confirm: "Check your order. Tap Confirm ✓ to go to payment, or Modify Order to change something.",
     pay: "Choose a tip if you like (optional), then Pay by card or Pay on delivery.",
@@ -1566,6 +1818,7 @@
     if (step === "size") askSize("Sure, what size would you like?");
     else if (step === "crust") goToCrust();
     else if (step === "toppings") goToToppings();
+    else if (step === "extras") goToExtras();
     else if (step === "name") { state.name = ""; goToAddressName(); }
     else if (step === "street") goToStreet();
     else if (step === "apt") goToApt();
@@ -1584,7 +1837,7 @@
       return;
     }
     flowToken++;
-    suggestSeq++;
+    AddrBox.off(true);
     log.querySelectorAll(".cardPanel").forEach(function (el) { el.remove(); });
     var parent = SUBSTEP_PARENT[state.step];
     if (parent) {
@@ -1620,7 +1873,7 @@
     addUserMessage("Start over", "typed");
     logEvent("nav", { action: "startover", step: state.step });
     flowToken++;
-    suggestSeq++;
+    AddrBox.off(true);
     log.querySelectorAll(".cardPanel").forEach(function (el) { el.remove(); });
     state = freshState();
     history = [];
@@ -1642,6 +1895,11 @@
   var CMD_ORDER = /^(my order|order|show order|show my order|view order|what'?s in my order|summary)$/i;
   var CMD_START_OVER = /^(start over|start again|restart)$/i;
 
+  function isCommand(text) {
+    var t = text.trim();
+    return CMD_BACK.test(t) || CMD_HELP.test(t) || CMD_ORDER.test(t) || CMD_START_OVER.test(t) || t.toLowerCase() === "cancel";
+  }
+
   function handleFreeText(raw) {
     var text = raw.trim();
     if (!text) return;
@@ -1657,6 +1915,7 @@
       addUserMessage(raw, "typed");
       finishSession(false);
       flowToken++;
+      AddrBox.off(true);
       var openCard = log.querySelector(".cardPanel");   // the card form is not cleared by addUserMessage
       if (openCard) openCard.remove();
       botSay("Order cancelled. No charges were made. Tap below to start fresh whenever you're ready.", function () {
@@ -1710,11 +1969,26 @@
         goToStreet();
         break;
       }
-      case "street":
-      case "street-confirm": {
-        addUserMessage(raw, "typed");
-        handleStreetInput(text);
+      case "extras": {
+        if (/^(no|none|nope|skip|nothing|no thanks|no thank you|done|continue|next|that's all|thats all)$/i.test(text)) {
+          addUserMessage(raw, "typed");
+          goToAddressName();
+          break;
+        }
+        addUserMessage(raw, "typed");   // this also removes the panel, so it is drawn again below
+        var added = parseExtras(text);
+        if (!added.length) {
+          addSystemError("I didn't recognize that drink or dip. Use the + buttons, type like “2 cokes and a garlic dip”, or say “no thanks”.");
+          renderExtrasPanel(currentExtrasDone || goToAddressName);
+        } else {
+          botSay("Added " + added.join(", ") + ".", function () {
+            renderExtrasPanel(currentExtrasDone || goToAddressName);
+          });
+        }
         break;
+      }
+      case "street": {
+        break;   // typed addresses are checked in send() through the address box
       }
       case "apt": {
         addUserMessage(raw, "typed");
@@ -1734,14 +2008,18 @@
   function send() {
     var val = input.value;
     if (!val.trim()) return;
+    if (state.step === "street" && !isCommand(val)) {
+      if (AddrBox.isOn()) AddrBox.submit(val);   // the address box validates it, nothing goes into the chat yet
+      return;
+    }
     input.value = "";
     pendingFocus = false;
-    suggestSeq++;
     handleFreeText(val);
     input.focus();
   }
   form.addEventListener("submit", function (e) { e.preventDefault(); });
   input.addEventListener("keydown", function (e) {
+    if (AddrBox.key(e)) return;
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
       send();
@@ -1751,10 +2029,7 @@
 
   // Address suggestions while typing at the address question.
   input.addEventListener("input", function () {
-    if (state.step !== "street") return;
-    clearTimeout(suggestTimer);
-    var q = input.value;
-    suggestTimer = setTimeout(function () { updateSuggestions(q); }, 250);
+    if (AddrBox.isOn()) AddrBox.schedule(input.value);
   });
 
   backBtn.addEventListener("click", function (e) { pendingFocus = false; goBack("tap"); void e; });
@@ -1779,6 +2054,8 @@
 
     testerBtn.hidden = false;
     restartBtn.hidden = false;
+    tabAddresses.textContent = "Fallback addresses";
+    paneAddresses.querySelector("p").textContent = "Used only when live lookup is off (no key, ?local, or the service is down). The bot then accepts these 50 fictional Brampton addresses. Tap one to put it in the message box.";
 
     AddressBackend.all().forEach(function (rec) {
       var li = document.createElement("li");
@@ -1872,3 +2149,4 @@
 
   startFlow();
 })();
+

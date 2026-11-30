@@ -24,10 +24,11 @@ The prototype is built to be tested with real users. It is not a real ordering s
 
 - **Guided order flow:** size, crust, toppings, name, delivery address, then an order summary to confirm or modify, then payment.
 - **Quick-reply buttons or typing:** size and crust can be tapped or typed ("large", "thin and crispy"). Anything the bot can't understand gets a clear error and the question is asked again.
-- **Live address lookup:** while the customer types, the bot suggests real Brampton addresses (Geoapify autocomplete) and they tap one. Without a key, or if the service is slow or down, the bot silently uses the built-in list of 50 fictional addresses. Anything outside Brampton gets *"Sorry, that's not a valid address in our Brampton delivery area"*, and typos get a "Did you mean…?" suggestion.
+- **Live address lookup:** at the address question the message box becomes a search box. As the customer types, a dropdown lists matching street addresses from Geoapify (worldwide by default, or limited to the countries in `js/config.js`). Only an address chosen from the list, or typed exactly as listed, is accepted. Anything else shows "Not a valid address" under the box and nothing is sent to the chat. Works with the keyboard (arrow keys, Enter, Escape) and screen readers. Without a key, or if the service is slow or down, the bot silently uses the built-in list of 50 fictional Brampton addresses.
+- **Drinks, dips and a combo:** after toppings, one screen offers 6 drinks ($2.49 each) and 6 dips ($0.99 each) with + and − buttons. Any 2 drinks + 2 dips is a $6.00 combo, applied automatically. They can be skipped with one tap, and changed later with Modify Order.
 - **Several answers in one message:** "large thin crust with pepperoni and mushrooms, my name is Sam" fills in every answer the bot can read, then asks only for what is missing. Screens answered ahead of time still count as visited in the usability log.
 - **Back, Help and My order:** buttons under the chat (or type `back`, `help`, `my order`, `start over`) let the customer undo the last answer, get tips for the current question, or see the order so far.
-- **Realistic totals:** pizza price, a $2.99 delivery fee, 13% Ontario HST on both, and an optional driver tip (No tip, 10%, 15%, 20%) on the payment screen.
+- **Realistic totals:** pizza, drinks and dips, a $2.99 delivery fee, 13% Ontario HST on all of it, and an optional driver tip (No tip, 10%, 15%, 20% of the food) on the payment screen.
 - **Topping pricing:** the first 3 toppings are included. Each extra topping costs more, and premium toppings (marked ★) cost double. The extra charge updates live and appears in the summary.
 - **Mock payment:** after confirming the summary the customer chooses *Pay by card* or *Pay on delivery*. The card form accepts any 16-digit number, any future MM/YY expiry and any 3-digit code. Nothing is charged, sent or stored.
 - **Order memory (optional):** with `?memory` on the address the bot remembers the last customer in that browser and offers "Welcome back, reorder?". Off by default because test browsers are shared.
@@ -44,8 +45,10 @@ The prototype is built to be tested with real users. It is not a real ordering s
 | First 3 toppings | Included |
 | Each extra topping | +$0.30 |
 | Each extra premium topping (★) | +$0.60 |
+| Drinks / dips | $2.49 each / $0.99 each |
+| Combo (any 2 drinks + 2 dips) | $6.00 (saves $0.96) |
 | Delivery fee | $2.99 |
-| HST | 13% of pizza + delivery fee (tip is not taxed) |
+| HST | 13% of food + delivery fee (tip is not taxed) |
 
 - 17 toppings to choose from. Premium: Extra Cheese, Feta, Mushroom, Bacon, Chicken, Artichokes.
 - Extra charges apply to toppings in the order they were picked, after the first 3.
@@ -55,9 +58,11 @@ The prototype is built to be tested with real users. It is not a real ordering s
 
 ## Address lookup
 
-`js/config.js` holds the Geoapify key. With a key, suggestions come from Geoapify, limited to Brampton, ON. Create a free key (no card) at myprojects.geoapify.com and paste it into `geoapifyKey`. Because the page is public the key is visible, so restrict it to your site's address in the Geoapify dashboard.
+`js/config.js` holds the Geoapify key and an optional country filter. Create a free key (no card) at myprojects.geoapify.com and paste it into `geoapifyKey`. Set `countryCodes` to something like `"ca,us"` to limit suggestions, or leave it empty for the whole world. Suggestions are sorted towards Brampton and only full street addresses (with a house number) are listed. The free plan allows about 3,000 requests a day.
 
-Without a key (or with `?local`, or when the service fails) `js/addresses.js` is used: **50 fictional Brampton addresses** and a small checker that ignores capitalisation and punctuation, treats `St`/`Street` and `N`/`North` as the same, and suggests the closest address within a couple of typos. House numbers and postal codes there are made up.
+Because the page is public the key is visible, so restrict it in the Geoapify dashboard with an allowed HTTP referrer such as `^https://mankomalg\.github\.io/`. The browser sends only the site root as the referrer, so don't include the repository folder.
+
+Without a key (or with `?local`, or when the service fails) `js/addresses.js` is used: **50 fictional Brampton addresses** and a small checker that ignores capitalisation and punctuation, treats `St`/`Street` and `N`/`North` as the same, and suggests the closest address within a couple of typos.
 
 ## Running it
 
@@ -72,7 +77,7 @@ To publish it, use GitHub Pages (Settings → Pages → Deploy from a branch →
 
 ```
 index.html        Page structure
-js/config.js      Settings (Geoapify key)
+js/config.js      Settings (Geoapify key, country filter)
 css/style.css     Styling, responsive layout, light and dark theme
 js/addresses.js   Built-in fallback: the 50 addresses and the address checker
 js/app.js         Chat flow, topping pricing, order summary, error handling, usability logging and tester tools
@@ -95,7 +100,7 @@ Participants open the normal address. The tester opens the same site in another 
 2. They complete the order. The bot saves one row when the order is placed. If they cancel, restart or leave the page before that, the row is saved as not completed.
 3. For the next participant, reload the page.
 4. In the tester tab tap **Tester**. The **Results** tab shows one row per participant. Fill in **Nat.** (perceived naturalness, 1 to 5) and **Notes** after asking the participant.
-5. Tap **Copy for spreadsheet**, click cell A2 in the results spreadsheet and paste. Or tap **Download CSV**, which also has extra columns (taps, typing, Back/Help use, error types, address lookup time and seconds per step). **Download JSON** gives every run with its full event log.
+5. Tap **Copy for spreadsheet**, click cell A2 in the results spreadsheet and paste. Or tap **Download CSV**, which also has extra columns (taps, typing, Back/Help use, error types, address lookup time, drinks and dips, combos and seconds per step). **Download JSON** gives every run with its full event log.
 
 **What each column means**
 
@@ -106,7 +111,7 @@ Participants open the normal address. The tester opens the same site in another 
 | Errors | Red error messages shown, capped at 10 |
 | S | Steps visited, repeats included (a question answered ahead in one message still counts) |
 | N | Different steps visited |
-| R | Fewest steps needed to finish (8: size, crust, toppings, name, address, apartment, summary, payment) |
+| R | Fewest steps needed to finish (9: size, crust, toppings, drinks & dips, name, address, apartment, summary, payment) |
 | Lost | Lostness = √((N/S − 1)² + (R/N − 1)²). 0 is best |
 
 **Good to know**
@@ -114,14 +119,14 @@ Participants open the normal address. The tester opens the same site in another 
 - Results are saved in the browser that ran the session, so run all participants in the same browser. Clearing site data deletes them. Download the CSV after each testing session as a backup.
 - Practice runs are logged too. Delete them with ✕ (tap twice) or **Clear results** before the real sessions.
 - Time starts at the first tap or message, not when the page loads, so reading the greeting is not counted.
-- Version 2 results use a separate store from earlier versions. Do not mix them with runs from before this version.
+- This version (R = 9) saves to a new store. Do not mix its results with runs from earlier versions (R = 8 or 7). Clear practice runs before real sessions.
 - The tester tab also shows live counts for the current run (bot turns, errors, invalid addresses, S and N).
 
 ## Limitations
 
 - Prototype only. Confirming an order shows a made-up order number and delivery time. Payment is a mock: nothing is charged and nothing is sent to a server. The only thing stored is the usability log, in the browser's own storage.
 - Understanding is simple keyword matching, not real language understanding. There is no voice input.
-- Addresses must be in Brampton. Live lookup needs an internet connection and a Geoapify key.
+- Live address lookup needs an internet connection and a Geoapify key. Delivery is not limited to an area, so any listed address is accepted.
 
 ## Tech
 
@@ -130,3 +135,4 @@ HTML, CSS and plain JavaScript. No frameworks, libraries or build tools. Fonts (
 ## Author
 
 Mankomal Kaur Gandhara, BTH745 Human-Computer Interaction, Seneca Polytechnic.
+

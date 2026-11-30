@@ -544,3 +544,45 @@ main#chatMain { display: contents; }
 #chatFooter { display: block; position: sticky; bottom: 0; }
 .orderCard h2 { margin: 0 0 6px; }
 .orderCard .total { color: var(--accent-ink); }
+
+
+
+/* ===== PizzaPal v3 additions: append to the end of css/style.css (after the v2 block) ===== */
+/* Address dropdown */
+#addrListbox {
+  position: absolute; left: 0.9rem; right: 0.9rem; bottom: calc(100% + 4px);
+  margin: 0; padding: 4px; list-style: none;
+  max-height: min(40vh, 320px); overflow-y: auto;
+  background: var(--header-bg); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2); z-index: 20;
+}
+#addrListbox li {
+  display: flex; flex-direction: column; gap: 1px; cursor: pointer;
+  min-height: 44px; justify-content: center; padding: 6px 12px; border-radius: 10px;
+}
+#addrListbox li:hover, #addrListbox li[aria-selected="true"] { background: var(--accent-soft); }
+#addrListbox li[aria-selected="true"] { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.addrMain { font-weight: 600; font-size: 0.95rem; color: var(--fg); }
+.addrSub { font-size: 0.78rem; color: var(--muted); }
+#addrError, #addrMsg { padding: 4px 14px 0; font-size: 13px; background: var(--header-bg); }
+#addrError { color: var(--danger); font-weight: 600; }
+#addrMsg { color: var(--muted); }
+#addrError:empty, #addrMsg:empty { display: none; }
+#addrError:not(:empty) + #addrMsg { display: none; }
+
+/* Drinks and dips panel */
+.extrasPanel { margin: 0.1rem 0 0 2.1rem; display: flex; flex-direction: column; gap: 0.5rem; max-width: 92%; }
+.extraGroup { display: flex; flex-direction: column; gap: 4px; }
+.groupTitle { font-size: 0.82rem; font-weight: 700; color: var(--fg); }
+.extraRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0; }
+.extraName { font-size: 0.9rem; }
+.qtyCtl { display: flex; align-items: center; gap: 8px; }
+.qty { min-width: 1.4rem; text-align: center; font-weight: 700; }
+.qtyBtn {
+  width: 34px; height: 34px; border-radius: 50%; font: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer;
+  border: 1.5px solid var(--accent-ink); background: var(--accent-soft); color: var(--accent-ink);
+}
+.qtyBtn:disabled { opacity: 0.35; cursor: default; }
+@media (pointer: coarse) { .qtyBtn { width: 44px; height: 44px; } }
+
+
